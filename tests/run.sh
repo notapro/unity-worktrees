@@ -361,9 +361,10 @@ test_seed_hook_ignores_project_dir() {
 # --- Task 5 ---
 # Probed on Claude Code 2.1.322: SubagentStop's cwd is the subagent's isolated worktree
 # (.claude/worktrees/agent-<agent_id>, still present); ExitWorktree's tool_input is
-# {"action": "remove"}; SessionEnd's cwd is a --worktree session's worktree, still present,
-# but SessionEnd hooks are cancelled within seconds, so close-agent-editor.sh starts the
-# close in the background (nohup) there and the tests poll for it.
+# {"action": "remove"}. Plugin SessionEnd hooks are cancelled within seconds, so
+# close-agent-editor.sh starts the close in the background (nohup) and the tests poll for it.
+# On 2.1.337 a clean unnamed --worktree session's worktree is removed before SessionEnd runs,
+# and the hook's cwd is the main checkout, so no close happens there.
 
 CLOSE="$here/skills/remove-unity-worktree/close-editor.sh"
 

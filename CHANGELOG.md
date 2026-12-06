@@ -2,6 +2,19 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [1.2.0] - 2026-12-06
+
+### Fixed
+- `remove-worktree.sh` ignores a seeded file only while its content matches the hash recorded at seed time, so a later edit to it is no longer deleted without `--force`. Lists seeded by 1.1.0 have no hashes, so their files count as uncommitted.
+- `remove-worktree.sh` checks a detached HEAD for commits on no other branch.
+- `remove-worktree.sh` reads `git status -z -uall`, so untracked directories, paths with spaces and non-ASCII paths match the seeded list; `seed-worktree.sh` no longer skips non-ASCII paths.
+- `new-worktree.sh` removes the worktree, branch and Hub entry when seeding fails.
+- The seeding hook rewrites `~/.claude/unity-worktrees` only when its target changes, and warns instead of linking inside a real directory there.
+- `ExitWorktree` is blocked when the editor close fails or times out (`onFailure: block`, 240 s); the save in `close-editor.sh` times out after 60 s.
+
+### Added
+- `seed-worktree.sh` runs `git lfs checkout` in the worktree, since Claude Code leaves LFS pointers when LFS is set up per repo, and warns when objects are missing.
+
 ## [1.1.0] - 2026-11-14
 
 ### Added
