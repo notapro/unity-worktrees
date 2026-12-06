@@ -47,14 +47,23 @@ else
   : > "$seeded"
   # Overlaying the source's uncommitted manifest onto a different base commit could break the project.
   if git -C "$src" diff --quiet HEAD "$(git -C "$dst" rev-parse HEAD)" -- Packages ProjectSettings; then
-    while IFS= read -r f; do
+    # remove-worktree.sh ignores a seeded file only while its content still matches this hash.
+    while IFS= read -r -d '' f; do
       [ -f "$src/$f" ] || continue
       mkdir -p "$dst/$(dirname "$f")"
       cp "$src/$f" "$dst/$f"
-      echo "$f" >> "$seeded"
-    done < <(git -C "$src" ls-files -m -o --exclude-standard -- Packages ProjectSettings)
+      echo "$(git -C "$dst" hash-object -- "$f") $f" >> "$seeded"
+    done < <(git -C "$src" ls-files -z -m -o --exclude-standard -- Packages ProjectSettings)
   else
     echo "base's Packages/ProjectSettings differ from $src HEAD; skipping their seeding" >&2
+  fi
+fi
+
+# Worktrees share the LFS store, so checkout fills pointers offline; it never fails the seed.
+if command -v git-lfs >/dev/null && [ -n "$(git -C "$dst" lfs ls-files -n 2>/dev/null || true)" ]; then
+  git -C "$dst" lfs checkout >&2 || true
+  if git -C "$dst" lfs ls-files 2>/dev/null | grep -q '^[0-9a-f]* - '; then
+    echo "warning: LFS objects missing from the local store; run git lfs pull in $dst" >&2
   fi
 fi
 
