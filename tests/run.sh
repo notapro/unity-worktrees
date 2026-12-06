@@ -487,9 +487,9 @@ test_session_end_clear_ignored() {
   [ -z "$(unity_log)" ]
 }
 
-# The hook must outlive close-editor.sh's worst case (save + 30 s `unity close` + 90 s poll),
+# The hook must outlive close-editor.sh's worst case (60 s eval + 30 s `unity close` + 90 s poll),
 # or Claude kills it and ExitWorktree removes the worktree under a running editor. SubagentStop
-# then force-quits (another 30 s close + poll), so it needs more.
+# then force-quits (another 30 s close + 90 s poll), so it needs more.
 test_close_hook_timeout_covers_close() {
   python3 - "$here/hooks/hooks.json" <<'EOF'
 import json, sys
@@ -497,7 +497,7 @@ for event, groups in json.load(open(sys.argv[1]))["hooks"].items():
     for g in groups:
         for h in g["hooks"]:
             if "close-agent-editor" in h["command"]:
-                assert h["timeout"] >= (270 if event == "SubagentStop" else 180), (event, h)
+                assert h["timeout"] >= {"SubagentStop": 300, "PreToolUse": 240}.get(event, 180), (event, h)
 EOF
 }
 
@@ -517,6 +517,54 @@ test_session_end_user_worktree() {
   sleep 1
   editor_held "$W"
   [ -z "$(unity_log)" ]
+}
+
+# --- 1.2.0 B ---
+
+seed_failure_cleans_up() {
+  make_fixture
+  echo x > "$P/Packages/bad.json"; chmod 000 "$P/Packages/bad.json"
+  set +e; (cd "$P" && "$NEW" f1); rc=$?; set -e
+  chmod 644 "$P/Packages/bad.json"
+  [ "$rc" != 0 ]
+  [ ! -e "$T/fake proj-f1" ]
+  refute git -C "$P" rev-parse -q --verify refs/heads/f1
+  [ -z "$(git -C "$P" worktree list | grep f1)" ]
+}
+test_new_seed_failure_with_unity() { need_unity; seed_failure_cleans_up; refute hub_has "$T/fake proj-f1"; }
+test_new_seed_failure_without_unity() { no_unity seed_failure_cleans_up; }
+
+test_hook_symlink_stable() {
+  make_fixture; claude_wt l1
+  seed_hook "$W"
+  L="$T/home/.claude/unity-worktrees"
+  [ "$(readlink "$L")" = "$here" ]
+  i=$(ls -di "$L" | cut -d' ' -f1)
+  seed_hook "$W"
+  [ "$(ls -di "$L" | cut -d' ' -f1)" = "$i" ]
+}
+
+test_hook_symlink_real_dir_left_alone() {
+  make_fixture; claude_wt l2
+  mkdir -p "$T/home/.claude/unity-worktrees"
+  seed_hook "$W" 2> "$T/hook.err"
+  [ -z "$(ls -A "$T/home/.claude/unity-worktrees")" ]
+  [ ! -L "$T/home/.claude/unity-worktrees" ]
+  grep -q unity-worktrees "$T/hook.err"
+}
+
+test_exit_worktree_close_blocks_on_failure() {
+  python3 - "$here/hooks/hooks.json" <<'PY'
+import json, sys
+g = [g for g in json.load(open(sys.argv[1]))["hooks"]["PreToolUse"] if g["matcher"] == "ExitWorktree"]
+assert g[0]["hooks"][0]["onFailure"] == "block"
+PY
+}
+
+test_close_eval_has_timeout() {
+  make_fixture; claude_wt c9; hold_editor "$W"; fake_unity
+  "$CLOSE" "$W"
+  unity_log | grep -F "command eval" | grep -qF -- "--timeout 60"
 }
 
 tests=${1:-$(declare -F | awk '$3 ~ /^test_/ {print $3}')}
