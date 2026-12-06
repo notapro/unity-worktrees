@@ -9,7 +9,9 @@ exec >&2
 root=$(cd "${CLAUDE_PLUGIN_ROOT:?}" && pwd -P)
 
 # Stable path for scripts that cannot know the versioned plugin cache dir.
-ln -sfn "$root" "$HOME/.claude/unity-worktrees" 2>/dev/null || true
+L=$HOME/.claude/unity-worktrees
+if [ -d "$L" ] && [ ! -L "$L" ]; then echo "unity-worktrees: $L is a real directory; not replacing it with a link"
+elif [ "$(readlink "$L" 2>/dev/null)" != "$root" ]; then ln -sfn "$root" "$L" 2>/dev/null || true; fi
 
 # Common case (session at an already-seeded worktree root): exit without forking git.
 [ ! -e "$PWD/Library" ] || [ ! -d "$PWD/ProjectSettings" ] || exit 0
