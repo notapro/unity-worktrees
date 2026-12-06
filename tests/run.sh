@@ -645,6 +645,36 @@ test_close_eval_has_timeout() {
   unity_log | grep -F "command eval" | grep -qF -- "--timeout 60"
 }
 
+# --- 1.2.0 orphaned editors ---
+
+# fake_editor <path>: a process whose args look like a Unity editor opened on <path>.
+fake_editor() { (exec -a "Unity -projectpath $1 -useHub" sleep 600) & echo $! > "$T/editor.pid"; }
+editor_alive() { kill -0 "$(cat "$T/editor.pid")" 2>/dev/null; }
+
+# An interactive exit removes a clean worktree before SessionEnd, whose cwd is then the main checkout.
+test_session_end_reaps_orphaned_editor() {
+  make_fixture; claude_wt o1
+  git -C "$P" worktree remove --force "$W"
+  # A removal that failed partway leaves the .git file behind.
+  mkdir -p "$W/Library/Pipeline"; echo "gitdir: gone" > "$W/.git"; fake_editor "$W"
+  agent_hook "$P" '"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"'
+  for _ in $(seq 1 50); do editor_alive || break; sleep 0.2; done
+  refute editor_alive
+  for _ in $(seq 1 50); do [ -e "$W" ] || break; sleep 0.2; done
+  [ ! -e "$W" ]
+}
+
+test_session_end_spares_editors_on_live_projects() {
+  make_fixture; claude_wt o2
+  fake_editor "$W"; live=$(cat "$T/editor.pid")
+  mkdir -p "$T/gone"; fake_editor "$T/gone/x"; rmdir "$T/gone"
+  agent_hook "$P" '"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"'
+  sleep 1
+  editor_alive
+  kill -0 "$live"
+  kill "$live"
+}
+
 tests=${1:-$(declare -F | awk '$3 ~ /^test_/ {print $3}')}
 for t in $tests; do run_test "$t"; done
 exit $failed

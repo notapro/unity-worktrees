@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - `new-worktree.sh` removes the worktree, branch and Hub entry when seeding fails.
 - The seeding hook rewrites `~/.claude/unity-worktrees` only when its target changes, and warns instead of linking inside a real directory there.
 - `ExitWorktree` is blocked when the editor close fails or times out (`onFailure: block`, 240 s); the save in `close-editor.sh` times out after 60 s.
+- `SessionEnd` quits editors left running on `.claude/worktrees/` folders that Claude removed on an interactive exit, and deletes what is left of those folders.
 
 ### Added
 - `seed-worktree.sh` runs `git lfs checkout` in the worktree, since Claude Code leaves LFS pointers when LFS is set up per repo, and warns when objects are missing.

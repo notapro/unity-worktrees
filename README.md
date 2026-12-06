@@ -48,11 +48,12 @@ other tools can use a path that survives plugin version bumps.
   (`unity close --force`) and its unsaved work is lost.
 - On an interactive exit from `claude --worktree` (probed on Claude Code 2.1.337), `SessionEnd` runs
   from the main checkout and its input does not name the worktree. A worktree without changes,
-  named or not, is removed before the hook runs, so an editor open on it is never closed: it keeps
-  running on the deleted folder, recreates `Library/Pipeline/` there, and `unity close` refuses the
-  path. Close the editor before exiting, or use `ExitWorktree`, whose removal waits for the close.
-  Headless (`-p`) sessions keep their worktree and run `SessionEnd` inside it, so the close works
-  there.
+  named or not, is removed before the hook runs, under any editor open on it; `unity close`
+  refuses the deleted path, so the hook quits (SIGTERM) every editor on a removed
+  `.claude/worktrees/` folder and deletes what is left of the folder. A worktree
+  kept at the exit prompt keeps its editor open. Use `ExitWorktree` to have the editor saved and
+  closed first. Headless (`-p`) sessions keep their worktree and run `SessionEnd` inside it, so
+  the close works there.
 - Worktrees Claude creates hold Git LFS pointers when LFS is set up per repo
   (`git lfs install --local`); seeding runs `git lfs checkout` from the shared store and warns
   if objects are missing (`git lfs pull` fetches them).
