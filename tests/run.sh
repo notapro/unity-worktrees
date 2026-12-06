@@ -519,6 +519,78 @@ test_session_end_user_worktree() {
   [ -z "$(unity_log)" ]
 }
 
+# --- 1.2.0 A ---
+
+test_remove_reedited_seeded_refused() {
+  make_fixture
+  echo '{"dependencies":{"x":"1"}}' > "$P/Packages/manifest.json"
+  (cd "$P" && "$NEW" a1)
+  W="$T/fake proj-a1"
+  echo '{"dependencies":{"mine":"1"}}' > "$W/Packages/manifest.json"
+  set +e; (cd "$P" && "$REMOVE" a1); rc=$?; set -e
+  [ "$rc" = 2 ]
+  [ -d "$W" ]
+  cp "$P/Packages/manifest.json" "$W/Packages/manifest.json"
+  (cd "$P" && "$REMOVE" a1)
+  [ ! -e "$W" ]
+}
+
+test_remove_detached_unmerged_refused() {
+  make_fixture
+  W="$T/fake proj-a2"
+  git -C "$P" worktree add -q --detach "$W"
+  echo c > "$W/Assets/c.txt"
+  git -C "$W" add Assets/c.txt; git -C "$W" commit -qm c
+  set +e; (cd "$P" && "$REMOVE" "$W"); rc=$?; set -e
+  [ "$rc" = 2 ]
+  [ -d "$W" ]
+  (cd "$P" && "$REMOVE" "$W" --force)
+  [ ! -e "$W" ]
+}
+
+test_seed_odd_untracked_paths() {
+  make_fixture
+  mkdir -p "$P/Packages/com.x" "$P/Packages/my dir"
+  echo p > "$P/Packages/com.x/p.json"
+  echo ab > "$P/Packages/my dir/a b.json"
+  echo e > "$P/Packages/é.json"
+  (cd "$P" && "$NEW" a3)
+  W="$T/fake proj-a3"
+  cmp "$P/Packages/com.x/p.json" "$W/Packages/com.x/p.json"
+  cmp "$P/Packages/my dir/a b.json" "$W/Packages/my dir/a b.json"
+  cmp "$P/Packages/é.json" "$W/Packages/é.json"
+  (cd "$P" && "$REMOVE" a3)
+  [ ! -e "$W" ]
+}
+
+lfs_fixture() {
+  command -v git-lfs >/dev/null || { echo "git-lfs not installed"; exit 77; }
+  make_fixture
+  git -C "$P" lfs install --local >/dev/null
+  git -C "$P" lfs track '*.bin' >/dev/null
+  echo real-content > "$P/Assets/big.bin"
+  git -C "$P" add -A; git -C "$P" commit -qm lfs
+  W="$T/fake proj-l"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$P" worktree add -q "$W" -b l
+  grep -q git-lfs "$W/Assets/big.bin"
+}
+
+test_seed_lfs_checkout() {
+  lfs_fixture
+  "$SEED" "$W" "$P"
+  cmp "$P/Assets/big.bin" "$W/Assets/big.bin"
+  [ -z "$(git -C "$W" status --porcelain)" ]
+}
+
+test_seed_lfs_missing_objects_warns() {
+  lfs_fixture
+  # The source's racily clean copy would be re-hashed into the store by the clean filter.
+  rm -rf "$P/.git/lfs/objects" "$P/Assets/big.bin"
+  "$SEED" "$W" "$P" 2> "$T/err"
+  cat "$T/err"
+  grep -q 'git lfs pull' "$T/err"
+}
+
 tests=${1:-$(declare -F | awk '$3 ~ /^test_/ {print $3}')}
 for t in $tests; do run_test "$t"; done
 exit $failed
