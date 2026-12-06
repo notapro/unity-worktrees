@@ -363,8 +363,8 @@ test_seed_hook_ignores_project_dir() {
 # (.claude/worktrees/agent-<agent_id>, still present); ExitWorktree's tool_input is
 # {"action": "remove"}. Plugin SessionEnd hooks are cancelled within seconds, so
 # close-agent-editor.sh starts the close in the background (nohup) and the tests poll for it.
-# On 2.1.337 a clean unnamed --worktree session's worktree is removed before SessionEnd runs,
-# and the hook's cwd is the main checkout, so no close happens there.
+# On 2.1.337 SessionEnd's cwd is the worktree only for -p sessions; an interactive exit runs it from
+# the main checkout, after removing a worktree without changes.
 
 CLOSE="$here/skills/remove-unity-worktree/close-editor.sh"
 
