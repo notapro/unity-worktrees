@@ -24,8 +24,9 @@ if [ "$event" = SessionEnd ]; then
   live=$(git -C "$main" worktree list --porcelain | sed -n 's/^worktree //p')
   ps -axww -o pid=,args= | while read -r pid args; do
     case $args in *-[pP]roject[pP]ath\ "$wts"*) ;; *) continue;; esac
-    rest=${args#*"$wts"}; dir=$wts${rest%%[ /]*}
-    [ ! -d "$dir/ProjectSettings" ] && ! grep -qxF "$dir" <<<"$live" || continue
+    # Claude's worktree folder names have no spaces or slashes.
+    rest=${args#*"$wts"}; name=${rest%%[ /]*}; dir=$wts$name
+    [ -n "$name" ] && [ ! -d "$dir/ProjectSettings" ] && ! grep -qxF "$dir" <<<"$live" || continue
     nohup bash -c 'kill "$0"; for _ in $(seq 1 50); do kill -0 "$0" 2>/dev/null || break; sleep 0.2; done
       rm -rf "$1"' "$pid" "$dir" >/dev/null 2>&1 &
   done

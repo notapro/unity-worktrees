@@ -597,6 +597,18 @@ test_seed_lfs_missing_objects_warns() {
   grep -q 'git lfs pull' "$T/err"
 }
 
+# More ls-files output than a pipe buffer holds, so a reader that stops early would SIGPIPE it.
+test_seed_lfs_missing_objects_warns_many_files() {
+  lfs_fixture
+  for i in $(seq 1 2000); do echo "c$i" > "$P/Assets/lfs_file_with_a_long_name_$i.bin"; done
+  git -C "$P" add -A; git -C "$P" commit -qm many
+  git -C "$W" merge -q --ff-only main 2>/dev/null || GIT_LFS_SKIP_SMUDGE=1 git -C "$W" merge -q --ff-only main
+  rm -rf "$P/.git/lfs/objects" "$P"/Assets/*.bin
+  [ "$(git -C "$W" lfs ls-files | wc -c)" -gt 65536 ]
+  "$SEED" "$W" "$P" 2> "$T/err"
+  grep -q 'git lfs pull' "$T/err"
+}
+
 # --- 1.2.0 B ---
 
 seed_failure_cleans_up() {
@@ -664,15 +676,26 @@ test_session_end_reaps_orphaned_editor() {
   [ ! -e "$W" ]
 }
 
+# Each guard alone must spare the editor: a registered worktree, or a folder with ProjectSettings.
 test_session_end_spares_editors_on_live_projects() {
   make_fixture; claude_wt o2
-  fake_editor "$W"; live=$(cat "$T/editor.pid")
-  mkdir -p "$T/gone"; fake_editor "$T/gone/x"; rmdir "$T/gone"
+  rm -rf "$W/ProjectSettings"; fake_editor "$W"; registered=$(cat "$T/editor.pid")
+  U="$P/.claude/worktrees/o3"; mkdir -p "$U/ProjectSettings"; fake_editor "$U"
   agent_hook "$P" '"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"'
   sleep 1
   editor_alive
-  kill -0 "$live"
-  kill "$live"
+  kill -0 "$registered"
+  kill "$registered"
+}
+
+# A -projectpath with an empty folder name must not make the hook delete .claude/worktrees itself.
+test_session_end_empty_worktree_name_ignored() {
+  make_fixture; claude_wt o4
+  fake_editor "$P/.claude/worktrees//x"
+  agent_hook "$P" '"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"'
+  sleep 1
+  editor_alive
+  [ -d "$W/ProjectSettings" ]
 }
 
 tests=${1:-$(declare -F | awk '$3 ~ /^test_/ {print $3}')}

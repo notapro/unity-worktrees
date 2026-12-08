@@ -62,7 +62,8 @@ fi
 # Worktrees share the LFS store, so checkout fills pointers offline; it never fails the seed.
 if command -v git-lfs >/dev/null && [ -n "$(git -C "$dst" lfs ls-files -n 2>/dev/null || true)" ]; then
   git -C "$dst" lfs checkout >&2 || true
-  if git -C "$dst" lfs ls-files 2>/dev/null | grep -q '^[0-9a-f]* - '; then
+  # Not grep -q: under pipefail, ls-files killed by SIGPIPE would make this false.
+  if git -C "$dst" lfs ls-files 2>/dev/null | grep '^[0-9a-f]* - ' >/dev/null; then
     echo "warning: LFS objects missing from the local store; run git lfs pull in $dst" >&2
   fi
 fi
