@@ -50,7 +50,12 @@ need_unity() { command -v unity >/dev/null || { echo "Unity CLI not on PATH"; ex
 dead_pid() { sh -c 'echo $$'; }
 
 refute() { if "$@"; then echo "refute failed: $*" >&2; return 1; fi; }
-hub_has() { unity projects list --json 2>/dev/null | grep -qF "\"$1\""; }
+# Exits rather than returning 1 when the CLI errors, so `refute hub_has` cannot pass vacuously.
+hub_has() {
+  local j; j=$(unity projects --json --all 2>/dev/null || true)
+  grep -q '"success": true' <<<"$j" || { echo "unity projects failed: $j" >&2; exit 1; }
+  grep -qF "\"$1\"" <<<"$j"
+}
 
 cleanup() {
   release_editor
@@ -356,9 +361,10 @@ test_seed_hook_ignores_project_dir() {
 # --- Task 5 ---
 # Probed on Claude Code 2.1.322: SubagentStop's cwd is the subagent's isolated worktree
 # (.claude/worktrees/agent-<agent_id>, still present); ExitWorktree's tool_input is
-# {"action": "remove"}; SessionEnd's cwd is a --worktree session's worktree, still present,
-# but SessionEnd hooks are cancelled within seconds, so close-agent-editor.sh starts the
-# close in the background (nohup) there and the tests poll for it.
+# {"action": "remove"}. Plugin SessionEnd hooks are cancelled within seconds, so
+# close-agent-editor.sh starts the close in the background (nohup) and the tests poll for it.
+# On 2.1.337 SessionEnd's cwd is the worktree only for -p sessions; an interactive exit runs it from
+# the main checkout, after removing a worktree without changes.
 
 CLOSE="$here/skills/remove-unity-worktree/close-editor.sh"
 
@@ -487,9 +493,9 @@ test_session_end_clear_ignored() {
   [ -z "$(unity_log)" ]
 }
 
-# The hook must outlive close-editor.sh's worst case (save + 30 s `unity close` + 90 s poll),
+# The hook must outlive close-editor.sh's worst case (60 s eval + 30 s `unity close` + 90 s poll),
 # or Claude kills it and ExitWorktree removes the worktree under a running editor. SubagentStop
-# then force-quits (another 30 s close + poll), so it needs more.
+# then force-quits (another 30 s close + 90 s poll), so it needs more.
 test_close_hook_timeout_covers_close() {
   python3 - "$here/hooks/hooks.json" <<'EOF'
 import json, sys
@@ -497,7 +503,7 @@ for event, groups in json.load(open(sys.argv[1]))["hooks"].items():
     for g in groups:
         for h in g["hooks"]:
             if "close-agent-editor" in h["command"]:
-                assert h["timeout"] >= (270 if event == "SubagentStop" else 180), (event, h)
+                assert h["timeout"] >= {"SubagentStop": 300, "PreToolUse": 240}.get(event, 180), (event, h)
 EOF
 }
 
@@ -517,6 +523,179 @@ test_session_end_user_worktree() {
   sleep 1
   editor_held "$W"
   [ -z "$(unity_log)" ]
+}
+
+# --- 1.2.0 A ---
+
+test_remove_reedited_seeded_refused() {
+  make_fixture
+  echo '{"dependencies":{"x":"1"}}' > "$P/Packages/manifest.json"
+  (cd "$P" && "$NEW" a1)
+  W="$T/fake proj-a1"
+  echo '{"dependencies":{"mine":"1"}}' > "$W/Packages/manifest.json"
+  set +e; (cd "$P" && "$REMOVE" a1); rc=$?; set -e
+  [ "$rc" = 2 ]
+  [ -d "$W" ]
+  cp "$P/Packages/manifest.json" "$W/Packages/manifest.json"
+  (cd "$P" && "$REMOVE" a1)
+  [ ! -e "$W" ]
+}
+
+test_remove_detached_unmerged_refused() {
+  make_fixture
+  W="$T/fake proj-a2"
+  git -C "$P" worktree add -q --detach "$W"
+  echo c > "$W/Assets/c.txt"
+  git -C "$W" add Assets/c.txt; git -C "$W" commit -qm c
+  set +e; (cd "$P" && "$REMOVE" "$W"); rc=$?; set -e
+  [ "$rc" = 2 ]
+  [ -d "$W" ]
+  (cd "$P" && "$REMOVE" "$W" --force)
+  [ ! -e "$W" ]
+}
+
+test_seed_odd_untracked_paths() {
+  make_fixture
+  mkdir -p "$P/Packages/com.x" "$P/Packages/my dir"
+  echo p > "$P/Packages/com.x/p.json"
+  echo ab > "$P/Packages/my dir/a b.json"
+  echo e > "$P/Packages/é.json"
+  (cd "$P" && "$NEW" a3)
+  W="$T/fake proj-a3"
+  cmp "$P/Packages/com.x/p.json" "$W/Packages/com.x/p.json"
+  cmp "$P/Packages/my dir/a b.json" "$W/Packages/my dir/a b.json"
+  cmp "$P/Packages/é.json" "$W/Packages/é.json"
+  (cd "$P" && "$REMOVE" a3)
+  [ ! -e "$W" ]
+}
+
+lfs_fixture() {
+  command -v git-lfs >/dev/null || { echo "git-lfs not installed"; exit 77; }
+  make_fixture
+  git -C "$P" lfs install --local >/dev/null
+  git -C "$P" lfs track '*.bin' >/dev/null
+  echo real-content > "$P/Assets/big.bin"
+  git -C "$P" add -A; git -C "$P" commit -qm lfs
+  W="$T/fake proj-l"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$P" worktree add -q "$W" -b l
+  grep -q git-lfs "$W/Assets/big.bin"
+}
+
+test_seed_lfs_checkout() {
+  lfs_fixture
+  "$SEED" "$W" "$P"
+  cmp "$P/Assets/big.bin" "$W/Assets/big.bin"
+  [ -z "$(git -C "$W" status --porcelain)" ]
+}
+
+test_seed_lfs_missing_objects_warns() {
+  lfs_fixture
+  # The source's racily clean copy would be re-hashed into the store by the clean filter.
+  rm -rf "$P/.git/lfs/objects" "$P/Assets/big.bin"
+  "$SEED" "$W" "$P" 2> "$T/err"
+  cat "$T/err"
+  grep -q 'git lfs pull' "$T/err"
+}
+
+# More ls-files output than a pipe buffer holds, so a reader that stops early would SIGPIPE it.
+test_seed_lfs_missing_objects_warns_many_files() {
+  lfs_fixture
+  for i in $(seq 1 2000); do echo "c$i" > "$P/Assets/lfs_file_with_a_long_name_$i.bin"; done
+  git -C "$P" add -A; git -C "$P" commit -qm many
+  git -C "$W" merge -q --ff-only main 2>/dev/null || GIT_LFS_SKIP_SMUDGE=1 git -C "$W" merge -q --ff-only main
+  rm -rf "$P/.git/lfs/objects" "$P"/Assets/*.bin
+  [ "$(git -C "$W" lfs ls-files | wc -c)" -gt 65536 ]
+  "$SEED" "$W" "$P" 2> "$T/err"
+  grep -q 'git lfs pull' "$T/err"
+}
+
+# --- 1.2.0 B ---
+
+seed_failure_cleans_up() {
+  make_fixture
+  echo x > "$P/Packages/bad.json"; chmod 000 "$P/Packages/bad.json"
+  set +e; (cd "$P" && "$NEW" f1); rc=$?; set -e
+  chmod 644 "$P/Packages/bad.json"
+  [ "$rc" != 0 ]
+  [ ! -e "$T/fake proj-f1" ]
+  refute git -C "$P" rev-parse -q --verify refs/heads/f1
+  [ -z "$(git -C "$P" worktree list | grep f1)" ]
+}
+test_new_seed_failure_with_unity() { need_unity; seed_failure_cleans_up; refute hub_has "$T/fake proj-f1"; }
+test_new_seed_failure_without_unity() { no_unity seed_failure_cleans_up; }
+
+test_hook_symlink_stable() {
+  make_fixture; claude_wt l1
+  seed_hook "$W"
+  L="$T/home/.claude/unity-worktrees"
+  [ "$(readlink "$L")" = "$here" ]
+  i=$(ls -di "$L" | cut -d' ' -f1)
+  seed_hook "$W"
+  [ "$(ls -di "$L" | cut -d' ' -f1)" = "$i" ]
+}
+
+test_hook_symlink_real_dir_left_alone() {
+  make_fixture; claude_wt l2
+  mkdir -p "$T/home/.claude/unity-worktrees"
+  seed_hook "$W" 2> "$T/hook.err"
+  [ -z "$(ls -A "$T/home/.claude/unity-worktrees")" ]
+  [ ! -L "$T/home/.claude/unity-worktrees" ]
+  grep -q unity-worktrees "$T/hook.err"
+}
+
+test_exit_worktree_close_blocks_on_failure() {
+  python3 - "$here/hooks/hooks.json" <<'PY'
+import json, sys
+g = [g for g in json.load(open(sys.argv[1]))["hooks"]["PreToolUse"] if g["matcher"] == "ExitWorktree"]
+assert g[0]["hooks"][0]["onFailure"] == "block"
+PY
+}
+
+test_close_eval_has_timeout() {
+  make_fixture; claude_wt c9; hold_editor "$W"; fake_unity
+  "$CLOSE" "$W"
+  unity_log | grep -F "command eval" | grep -qF -- "--timeout 60"
+}
+
+# --- 1.2.0 orphaned editors ---
+
+# fake_editor <path>: a process whose args look like a Unity editor opened on <path>.
+fake_editor() { (exec -a "Unity -projectpath $1 -useHub" sleep 600) & echo $! > "$T/editor.pid"; }
+editor_alive() { kill -0 "$(cat "$T/editor.pid")" 2>/dev/null; }
+
+# An interactive exit removes a clean worktree before SessionEnd, whose cwd is then the main checkout.
+test_session_end_reaps_orphaned_editor() {
+  make_fixture; claude_wt o1
+  git -C "$P" worktree remove --force "$W"
+  # A removal that failed partway leaves the .git file behind.
+  mkdir -p "$W/Library/Pipeline"; echo "gitdir: gone" > "$W/.git"; fake_editor "$W"
+  agent_hook "$P" '"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"'
+  for _ in $(seq 1 50); do editor_alive || break; sleep 0.2; done
+  refute editor_alive
+  for _ in $(seq 1 50); do [ -e "$W" ] || break; sleep 0.2; done
+  [ ! -e "$W" ]
+}
+
+# Each guard alone must spare the editor: a registered worktree, or a folder with ProjectSettings.
+test_session_end_spares_editors_on_live_projects() {
+  make_fixture; claude_wt o2
+  rm -rf "$W/ProjectSettings"; fake_editor "$W"; registered=$(cat "$T/editor.pid")
+  U="$P/.claude/worktrees/o3"; mkdir -p "$U/ProjectSettings"; fake_editor "$U"
+  agent_hook "$P" '"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"'
+  sleep 1
+  editor_alive
+  kill -0 "$registered"
+  kill "$registered"
+}
+
+# A -projectpath with an empty folder name must not make the hook delete .claude/worktrees itself.
+test_session_end_empty_worktree_name_ignored() {
+  make_fixture; claude_wt o4
+  fake_editor "$P/.claude/worktrees//x"
+  agent_hook "$P" '"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"'
+  sleep 1
+  editor_alive
+  [ -d "$W/ProjectSettings" ]
 }
 
 tests=${1:-$(declare -F | awk '$3 ~ /^test_/ {print $3}')}

@@ -46,6 +46,17 @@ other tools can use a path that survives plugin version bumps.
   modal dialog, or a project without `com.unity.pipeline`), `ExitWorktree` removal is refused so
   you can save by hand; a subagent or session end cannot be held, so the editor is force-quit
   (`unity close --force`) and its unsaved work is lost.
+- On an interactive exit from `claude --worktree` (probed on Claude Code 2.1.337), `SessionEnd` runs
+  from the main checkout and its input does not name the worktree. A worktree without changes,
+  named or not, is removed before the hook runs, under any editor open on it; `unity close`
+  refuses the deleted path, so the hook quits (SIGTERM) every editor on a removed
+  `.claude/worktrees/` folder and deletes what is left of the folder. A worktree
+  kept at the exit prompt keeps its editor open. Use `ExitWorktree` to have the editor saved and
+  closed first. Headless (`-p`) sessions keep their worktree and run `SessionEnd` inside it, so
+  the close works there.
+- Worktrees Claude creates hold Git LFS pointers when LFS is set up per repo
+  (`git lfs install --local`); seeding runs `git lfs checkout` from the shared store and warns
+  if objects are missing (`git lfs pull` fetches them).
 - `SessionEnd` from `/clear` is ignored, so the editor stays open while the session continues. Editors on worktrees made outside Claude must be closed by whoever
   opened them. An editor on a Claude-created worktree is closed whoever opened it.
 - `SubagentStart` cannot hold a subagent, so its first command may wait on the seeding lock.

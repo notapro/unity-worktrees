@@ -57,7 +57,8 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/close-agent-editor.sh\"",
             "shell": "bash",
-            "timeout": 180
+            "onFailure": "block",
+            "timeout": 240
           }
         ]
       }

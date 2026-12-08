@@ -16,7 +16,7 @@ command -v unity >/dev/null || { echo "Unity CLI not found, so the editor on $wt
 # `unity close` exits without saving, so never close after a failed save.
 # Not SaveOpenScenes(): it opens a Save dialog for an untitled scene, which blocks the eval.
 # A dirty untitled scene is saved under Assets/ instead; a clean one has nothing to keep.
-[ -n "$discard" ] || unity command eval --project-path "$wt" --caller agent --skill unity-cli --result-only '
+[ -n "$discard" ] || unity command eval --timeout 60 --project-path "$wt" --caller agent --skill unity-cli --result-only '
   for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++) {
     var s = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
     if (!s.isDirty) continue;

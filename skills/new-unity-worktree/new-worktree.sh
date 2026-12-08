@@ -25,7 +25,8 @@ if [ "$force" = 0 ] && [ -n "$(lsof -t "$src/Temp/UnityLockfile" 2>/dev/null || 
   exit 2
 fi
 
-if command -v unity >/dev/null; then
+cli=; command -v unity >/dev/null && cli=1
+if [ -n "$cli" ]; then
   # Branching here refuses an existing branch and supplies the --base the Unity CLI lacks.
   git -C "$src" branch "$name" "$base"
   # --seed full keeps PackageCache: first open measured ~2x faster than the default cache seed.
@@ -39,7 +40,15 @@ if command -v unity >/dev/null; then
 else
   git -C "$src" worktree add -b "$name" "$dst" "$base"
 fi
-"$(dirname "$0")/seed-worktree.sh" "$dst" "$src"
+"$(dirname "$0")/seed-worktree.sh" "$dst" "$src" || {
+  rc=$?
+  if [ -n "$cli" ]; then
+    (cd "$src" && unity vcs git worktree remove "$dst" --discard-changes -y --non-interactive --no-banner --quiet) || true
+  fi
+  git -C "$src" worktree remove --force "$dst" 2>/dev/null || true
+  git -C "$src" branch -D "$name" >/dev/null || true
+  exit "$rc"
+}
 
 echo "WORKTREE=$dst"
 echo "BRANCH=$name"

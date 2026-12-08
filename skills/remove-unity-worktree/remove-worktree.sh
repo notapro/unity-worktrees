@@ -41,17 +41,24 @@ fi
 if [ "$force" = 0 ]; then
   seeded="$(git -C "$wt" rev-parse --absolute-git-dir)/unity-seeded"
   [ -f "$seeded" ] || : > "$seeded"
-  # Files copied in by new-worktree.sh show as changes by design, so they don't count as dirty.
-  dirty=$(git -C "$wt" status --porcelain | cut -c4- | grep -vxFf "$seeded" || true)
-  unmerged=0
-  if [ -n "$br" ]; then
-    others=$(git -C "$main" for-each-ref --format='%(refname)' refs/heads refs/remotes | grep -vx "refs/heads/$br" || true)
-    # shellcheck disable=SC2086
-    unmerged=$(git -C "$main" rev-list --count "$br" --not $others)
-  fi
+  # Files copied in by seed-worktree.sh are not dirty while their content matches the seeded hash.
+  dirty=""
+  while IFS= read -r -d '' e; do
+    p=${e:3}
+    case ${e:0:2} in
+      *R*|*C*) IFS= read -r -d '' _ || true;;
+      *) [ -f "$wt/$p" ] && grep -qxF "$(git -C "$wt" hash-object -- "$p") $p" "$seeded" && continue;;
+    esac
+    dirty+="$p"$'\n'
+  done < <(git -C "$wt" status --porcelain -z -uall)
+  # With no branch, "refs/heads/" excludes nothing.
+  others=$(git -C "$main" for-each-ref --format='%(refname)' refs/heads refs/remotes | grep -vxF "refs/heads/$br" || true)
+  # shellcheck disable=SC2086
+  unmerged=$(git -C "$main" rev-list --count "$(git -C "$wt" rev-parse HEAD)" --not $others)
   if [ -n "$dirty" ] || [ "$unmerged" != 0 ]; then
-    [ -z "$dirty" ] || { echo "uncommitted changes in $wt:" >&2; echo "$dirty" >&2; }
-    [ "$unmerged" = 0 ] || echo "$unmerged commit(s) on '$br' exist on no other branch" >&2
+    [ -z "$dirty" ] || { echo "uncommitted changes in $wt:" >&2; printf %s "$dirty" >&2; }
+    on="'$br'"; [ -n "$br" ] || on="the worktree's detached HEAD"
+    [ "$unmerged" = 0 ] || echo "$unmerged commit(s) on $on exist on no other branch" >&2
     echo "Merge or commit them, or pass --force to discard." >&2
     exit 2
   fi
