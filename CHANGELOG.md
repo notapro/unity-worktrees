@@ -2,7 +2,7 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
-## [1.2.0] - 2026-12-06
+## [1.2.0] - 2026-12-08
 
 ### Fixed
 - `remove-worktree.sh` ignores a seeded file only while its content matches the hash recorded at seed time, so a later edit to it is no longer deleted without `--force`. Lists seeded by 1.1.0 have no hashes, so their files count as uncommitted.
